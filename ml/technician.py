@@ -1,12 +1,4 @@
-"""
-ml/technician.py
-----------------
-Technician Assignment — maps complaint category to the appropriate
-technician type and name.
 
-This is a deterministic rule-based module (no ML needed here).
-In production this would query the municipal workforce database.
-"""
 import logging
 
 logger = logging.getLogger(__name__)
@@ -55,15 +47,7 @@ ASSIGNMENT_MAP: dict[str, dict[str, str]] = {
 
 # ── Public API ────────────────────────────────────────────────────────────────
 def assign_technician(category: str) -> dict[str, str]:
-    """
-    Return the technician assignment for a given complaint category.
-
-    Args:
-        category: One of Water | Garbage | Electricity | Road | Sewage | Other
-
-    Returns:
-        dict with keys: type, name, contact, department
-    """
+  
     result = ASSIGNMENT_MAP.get(category)
     if result is None:
         logger.warning("Unknown category '%s'; falling back to 'Other'.", category)
@@ -72,7 +56,7 @@ def assign_technician(category: str) -> dict[str, str]:
 
 
 def list_all_technicians() -> list[dict]:
-    """Return all technician assignments (useful for admin/dashboard)."""
+    
     return [
         {"category": cat, **info}
         for cat, info in ASSIGNMENT_MAP.items()

@@ -24,6 +24,8 @@ class ComplaintAdmin(admin.ModelAdmin):
         "is_duplicate",
         "duplicate_of",
         "image_label",
+        "ai_confidence",
+        "duplicate_probability",
         "created_at",
         "updated_at",
     ]
@@ -37,13 +39,19 @@ class ComplaintAdmin(admin.ModelAdmin):
         ("ML Decision Outputs", {
             "fields": (
                 "category",
+                "ai_confidence",
                 "technician_type",
                 "technician_name",
                 "work_order",
             ),
         }),
         ("Validation (Adya's Layer)", {
-            "fields": ("is_duplicate", "duplicate_of", "image_label"),
+            "fields": (
+                "is_duplicate",
+                "duplicate_probability",
+                "duplicate_of",
+                "image_label",
+            ),
         }),
         ("Status & Timestamps", {
             "fields": ("status", "created_at", "updated_at"),

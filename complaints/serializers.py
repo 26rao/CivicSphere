@@ -1,22 +1,10 @@
-"""
-complaints/serializers.py
---------------------------
-DRF serializers for the Complaint model.
 
-  ComplaintCreateSerializer   — validates POST input
-  ComplaintDetailSerializer   — full read-back (used for POST response + GET /id/)
-  ComplaintListSerializer     — condensed listing (GET /complaints/)
-  StatusUpdateSerializer      — PATCH /complaint/<id>/status/
-"""
 from rest_framework import serializers
 from .models import Complaint
 
 
 class ComplaintCreateSerializer(serializers.ModelSerializer):
-    """
-    Validates incoming complaint submission from the frontend.
-    Only exposes fields the user/Adya's frontend should send.
-    """
+    
 
     class Meta:
         model = Complaint
@@ -41,13 +29,20 @@ class ComplaintCreateSerializer(serializers.ModelSerializer):
 
 
 class ComplaintDetailSerializer(serializers.ModelSerializer):
-    """
-    Full serializer — returned in POST response and GET /complaint/<id>/.
-    Includes all ML outputs.
-    """
+   
     status_display = serializers.CharField(source="get_status_display", read_only=True)
     category_display = serializers.CharField(source="get_category_display", read_only=True)
     duplicate_of_id = serializers.UUIDField(source="duplicate_of.id", read_only=True, allow_null=True)
+    image_url = serializers.SerializerMethodField()
+
+    def get_image_url(self, obj: Complaint) -> str | None:
+        if not obj.image or not obj.image.name:
+            return None
+        request = self.context.get("request")
+        url = obj.image.url
+        if request:
+            return request.build_absolute_uri(url)
+        return url
 
     class Meta:
         model = Complaint
@@ -56,6 +51,7 @@ class ComplaintDetailSerializer(serializers.ModelSerializer):
             "title",
             "description",
             "image",
+            "image_url",
             "category",
             "category_display",
             "technician_type",
@@ -64,6 +60,8 @@ class ComplaintDetailSerializer(serializers.ModelSerializer):
             "is_duplicate",
             "duplicate_of_id",
             "image_label",
+            "ai_confidence",
+            "duplicate_probability",
             "status",
             "status_display",
             "created_at",
@@ -73,10 +71,22 @@ class ComplaintDetailSerializer(serializers.ModelSerializer):
 
 
 class ComplaintListSerializer(serializers.ModelSerializer):
-    """
-    Condensed serializer for list views.
-    """
+    
     status_display = serializers.CharField(source="get_status_display", read_only=True)
+    image_url = serializers.SerializerMethodField()
+    has_image = serializers.SerializerMethodField()
+
+    def get_image_url(self, obj: Complaint) -> str | None:
+        if not obj.image or not obj.image.name:
+            return None
+        request = self.context.get("request")
+        url = obj.image.url
+        if request:
+            return request.build_absolute_uri(url)
+        return url
+
+    def get_has_image(self, obj: Complaint) -> bool:
+        return bool(obj.image and obj.image.name)
 
     class Meta:
         model = Complaint
@@ -86,12 +96,16 @@ class ComplaintListSerializer(serializers.ModelSerializer):
             "category",
             "technician_name",
             "is_duplicate",
+            "ai_confidence",
+            "duplicate_probability",
             "status",
             "status_display",
+            "has_image",
+            "image_url",
             "created_at",
         ]
 
 
 class StatusUpdateSerializer(serializers.Serializer):
-    """Used for PATCH /api/complaint/<id>/status/"""
+   
     status = serializers.ChoiceField(choices=Complaint.Status.choices)

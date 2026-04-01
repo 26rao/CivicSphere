@@ -1,16 +1,7 @@
-"""
-complaints/views.py
---------------------
-REST API views for the CivicSphere complaint pipeline.
 
-Endpoints:
-  POST   /api/complaint/               → Submit + process a new complaint
-  GET    /api/complaints/              → Paginated list of all complaints
-  GET    /api/complaint/<id>/          → Full detail of a single complaint
-  PATCH  /api/complaint/<id>/status/   → Update complaint status
-"""
 import logging
 import os
+import tempfile
 
 from rest_framework import status
 from rest_framework.parsers import JSONParser, MultiPartParser, FormParser
@@ -26,36 +17,30 @@ from .serializers import (
     ComplaintListSerializer,
     StatusUpdateSerializer,
 )
-from ml.classifier import classify
+from ml.classifier import classify_with_confidence
 from ml.technician import assign_technician
 from ml.work_order import generate_work_order
-from ml.stubs import check_duplicate, validate_image
+from ml.duplicate import check_duplicate
+from ml.image_validator import validate_image
+from ml.chatbot import chatbot_response
 
 logger = logging.getLogger(__name__)
 
 
-# ── Pagination ────────────────────────────────────────────────────────────────
+
 class ComplaintPagination(PageNumberPagination):
     page_size = 20
     page_size_query_param = "page_size"
-    max_page_size = 100
+    max_page_size = 500
 
 
-# ── POST /api/complaint/ ──────────────────────────────────────────────────────
+
 class SubmitComplaintView(APIView):
-    """
-    Full pipeline endpoint:
-      1. Validate input
-      2. Run Adya's stubs (duplicate check + image validation)
-      3. Classify complaint → category
-      4. Assign technician
-      5. Generate work order
-      6. Save and return 201
-    """
+  
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def post(self, request: Request) -> Response:
-        # ── Step 1: Validate input ────────────────────────────────────────────
+     
         create_serializer = ComplaintCreateSerializer(data=request.data)
         if not create_serializer.is_valid():
             return Response(
@@ -72,33 +57,45 @@ class SubmitComplaintView(APIView):
         logger.info("New complaint received: '%s'", title)
 
         # ── Step 2a: Duplicate Detection (Adya's stub) ────────────────────────
-        dup_result = check_duplicate(combined_text)
+        existing_complaints = list(Complaint.objects.values("id", "title", "description"))
+        existing_texts = [f"{row['title']}. {row['description']}" for row in existing_complaints]
+        dup_result = check_duplicate(combined_text, existing_texts)
         is_duplicate: bool = dup_result.get("is_duplicate", False)
-        duplicate_of_id: str | None = dup_result.get("duplicate_of")
-
-        # Resolve the duplicate FK if an ID is given
+        duplicate_probability: float = float(dup_result.get("score", 0.0))
         duplicate_obj = None
-        if is_duplicate and duplicate_of_id:
-            try:
-                duplicate_obj = Complaint.objects.get(id=duplicate_of_id)
-            except Complaint.DoesNotExist:
-                logger.warning("Duplicate ref ID %s not found; ignoring.", duplicate_of_id)
-                duplicate_obj = None
+        if is_duplicate and dup_result.get("index") is not None:
+            matched = existing_complaints[dup_result["index"]]
+            duplicate_obj = Complaint.objects.filter(id=matched["id"]).first()
 
         # ── Step 2b: Image Validation (Adya's stub) ───────────────────────────
         image_label = ""
         if image:
-            # Save temporarily to get a filesystem path
-            temp_path = image.temporary_file_path() if hasattr(image, "temporary_file_path") else ""
+            # Save temporarily to get a filesystem path for validator.
+            temp_path = ""
+            if hasattr(image, "temporary_file_path"):
+                temp_path = image.temporary_file_path()
+            else:
+                suffix = os.path.splitext(image.name or "")[1] or ".jpg"
+                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                    for chunk in image.chunks():
+                        tmp.write(chunk)
+                    temp_path = tmp.name
             img_result = validate_image(temp_path)
             image_label = img_result.get("label", "")
             if not img_result.get("valid", True):
                 logger.warning("Image validation failed: %s", img_result.get("message"))
                 # We don't block submission — just record the label
+            if temp_path and os.path.exists(temp_path) and not hasattr(image, "temporary_file_path"):
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
 
         # ── Step 3: Classify ──────────────────────────────────────────────────
-        category = classify(combined_text)
-        logger.info("Complaint classified as: %s", category)
+        cls_out = classify_with_confidence(combined_text)
+        category = cls_out.get("category", "Other")
+        ai_confidence: float = float(cls_out.get("confidence", 0.0))
+        logger.info("Complaint classified as: %s (conf=%.3f)", category, ai_confidence)
 
         # ── Step 4: Assign Technician ─────────────────────────────────────────
         technician = assign_technician(category)
@@ -124,6 +121,8 @@ class SubmitComplaintView(APIView):
             is_duplicate=is_duplicate,
             duplicate_of=duplicate_obj,
             image_label=image_label,
+            ai_confidence=ai_confidence,
+            duplicate_probability=duplicate_probability,
             status=Complaint.Status.OPEN,
         )
 
@@ -139,20 +138,14 @@ class SubmitComplaintView(APIView):
         logger.info("Complaint saved with ID: %s", complaint.id)
 
         return Response(
-            ComplaintDetailSerializer(complaint).data,
+            ComplaintDetailSerializer(complaint, context={"request": request}).data,
             status=status.HTTP_201_CREATED,
         )
 
 
 # ── GET /api/complaints/ ──────────────────────────────────────────────────────
 class ComplaintListView(APIView):
-    """
-    Return a paginated list of all complaints, newest first.
-    Supports optional filtering via query params:
-      ?category=Water
-      ?status=OPEN
-      ?is_duplicate=false
-    """
+   
 
     def get(self, request: Request) -> Response:
         queryset = Complaint.objects.all()
@@ -172,16 +165,37 @@ class ComplaintListView(APIView):
 
         paginator = ComplaintPagination()
         page = paginator.paginate_queryset(queryset, request)
-        serializer = ComplaintListSerializer(page, many=True)
+        serializer = ComplaintListSerializer(
+            page, many=True, context={"request": request}
+        )
         return paginator.get_paginated_response(serializer.data)
+
+
+class ComplaintStatsView(APIView):
+  
+
+    def get(self, request: Request) -> Response:
+        qs = Complaint.objects.all()
+        total = qs.count()
+        resolved = qs.filter(status=Complaint.Status.RESOLVED).count()
+        in_progress = qs.filter(status=Complaint.Status.IN_PROGRESS).count()
+        duplicates = qs.filter(is_duplicate=True).count()
+        rate = round((resolved / total) * 100) if total else 0
+        return Response(
+            {
+                "total": total,
+                "resolved": resolved,
+                "in_progress": in_progress,
+                "duplicates": duplicates,
+                "resolution_rate_percent": rate,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # ── GET /api/complaint/<id>/ ──────────────────────────────────────────────────
 class ComplaintDetailView(APIView):
-    """
-    Return full detail of a single complaint by UUID.
-    """
-
+    
     def get(self, request: Request, complaint_id: str) -> Response:
         try:
             complaint = Complaint.objects.get(id=complaint_id)
@@ -197,17 +211,14 @@ class ComplaintDetailView(APIView):
             )
 
         return Response(
-            ComplaintDetailSerializer(complaint).data,
+            ComplaintDetailSerializer(complaint, context={"request": request}).data,
             status=status.HTTP_200_OK,
         )
 
 
 # ── PATCH /api/complaint/<id>/status/ ─────────────────────────────────────────
 class ComplaintStatusUpdateView(APIView):
-    """
-    Update complaint status: OPEN → IN_PROGRESS → RESOLVED
-    Body: {"status": "IN_PROGRESS"}
-    """
+   
 
     def patch(self, request: Request, complaint_id: str) -> Response:
         try:
@@ -237,3 +248,71 @@ class ComplaintStatusUpdateView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class DuplicateCheckView(APIView):
+ 
+
+    def post(self, request: Request) -> Response:
+        text = (request.data.get("text") or "").strip()
+        if not text:
+            return Response({"error": "text is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        existing_complaints = list(Complaint.objects.values("id", "title", "description"))
+        existing_texts = [f"{row['title']}. {row['description']}" for row in existing_complaints]
+        result = check_duplicate(text, existing_texts)
+
+        duplicate_of = None
+        if result.get("is_duplicate") and result.get("index") is not None:
+            duplicate_of = str(existing_complaints[result["index"]]["id"])
+
+        dup_score = float(result.get("score", 0.0))
+        return Response(
+            {
+                "is_duplicate": bool(result.get("is_duplicate", False)),
+                "duplicate_of": duplicate_of,
+                "score": dup_score,
+                "duplicate_probability": dup_score,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ImageValidationView(APIView):
+    
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request: Request) -> Response:
+        image = request.FILES.get("image")
+        if not image:
+            return Response({"error": "image is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        temp_path = ""
+        if hasattr(image, "temporary_file_path"):
+            temp_path = image.temporary_file_path()
+        else:
+            suffix = os.path.splitext(image.name or "")[1] or ".jpg"
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                for chunk in image.chunks():
+                    tmp.write(chunk)
+                temp_path = tmp.name
+
+        result = validate_image(temp_path)
+
+        if temp_path and os.path.exists(temp_path) and not hasattr(image, "temporary_file_path"):
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class ChatbotView(APIView):
+    
+
+    def post(self, request: Request) -> Response:
+        query = (request.data.get("query") or "").strip()
+        if not query:
+            return Response({"error": "query is required"}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"response": chatbot_response(query)}, status=status.HTTP_200_OK)

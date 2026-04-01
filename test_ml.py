@@ -1,7 +1,4 @@
-"""
-Quick smoke-test for the ML modules.
-Run with: python test_ml.py
-"""
+
 import os
 import sys
 import django

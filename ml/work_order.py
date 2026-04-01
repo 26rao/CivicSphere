@@ -1,14 +1,4 @@
-"""
-ml/work_order.py
-----------------
-Work Order Generation — produces a structured, human-readable work order
-from the complaint context (category, description, assigned technician).
 
-Approach: template-based generation with context injection.
-This is intentionally deterministic for hackathon reliability,
-but the generate_work_order() signature is designed to be drop-in
-replaceable with an LLM call (Gemini / GPT) in production.
-"""
 import re
 import uuid
 import logging
@@ -73,7 +63,7 @@ PRIORITY_MAP: dict[str, str] = {
 
 
 def _extract_keywords(text: str, n: int = 8) -> list[str]:
-    """Naive keyword extraction — pull longest meaningful words."""
+
     words = re.findall(r"\b[a-zA-Z]{4,}\b", text.lower())
     stopwords = {
         "that", "with", "this", "from", "have", "been", "will",
@@ -97,18 +87,7 @@ def generate_work_order(
     technician: dict[str, str],
     complaint_id: str | None = None,
 ) -> str:
-    """
-    Generate a structured work order document.
-
-    Args:
-        category:    Complaint category (Water / Garbage / etc.)
-        description: Raw complaint description text
-        technician:  Dict from technician.assign_technician()
-        complaint_id: Optional complaint UUID for reference
-
-    Returns:
-        Formatted multi-line work order string.
-    """
+  
     now = datetime.now()
     wo_number = f"WO-{now.strftime('%Y%m%d')}-{str(uuid.uuid4())[:6].upper()}"
     priority = PRIORITY_MAP.get(category, "LOW")

@@ -1,14 +1,4 @@
-"""
-ml/classifier.py
-----------------
-Complaint Classification using TF-IDF + Logistic Regression.
 
-Categories: Water | Garbage | Electricity | Road | Sewage | Other
-
-The model is trained on a bootstrapped seed dataset on first import,
-and the fitted artifacts are cached to ml/models/ as .pkl files so
-subsequent imports are instant.
-"""
 import os
 import pickle
 import logging
@@ -95,12 +85,12 @@ SEED_DATA = [
     ("unauthorized billboard blocking view", "Other"),
 ]
 
-# ── Pipeline ──────────────────────────────────────────────────────────────────
+
 _pipeline: Pipeline | None = None
 
 
 def _build_and_train() -> Pipeline:
-    """Build a fresh TF-IDF + Logistic Regression pipeline and train it."""
+   
     texts = [row[0] for row in SEED_DATA]
     labels = [row[1] for row in SEED_DATA]
 
@@ -132,7 +122,7 @@ def _build_and_train() -> Pipeline:
 
 
 def _load_pipeline() -> Pipeline:
-    """Load cached model or train from scratch and cache it."""
+    
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     if MODEL_PATH.exists():
@@ -163,15 +153,7 @@ VALID_CATEGORIES = {"Water", "Garbage", "Electricity", "Road", "Sewage", "Other"
 
 
 def classify(text: str) -> str:
-    """
-    Classify a complaint text into one of the six civic categories.
 
-    Args:
-        text: Raw complaint description (or title + description combined).
-
-    Returns:
-        Category string: "Water" | "Garbage" | "Electricity" | "Road" | "Sewage" | "Other"
-    """
     if not text or not text.strip():
         return "Other"
 
@@ -181,16 +163,7 @@ def classify(text: str) -> str:
 
 
 def classify_with_confidence(text: str) -> dict:
-    """
-    Classify and return category + confidence scores.
-
-    Returns:
-        {
-            "category": str,
-            "confidence": float,
-            "all_scores": {category: score, ...}
-        }
-    """
+  
     if not text or not text.strip():
         return {"category": "Other", "confidence": 1.0, "all_scores": {}}
 
@@ -209,10 +182,7 @@ def classify_with_confidence(text: str) -> dict:
 
 
 def retrain(extra_data: list[tuple[str, str]] | None = None) -> None:
-    """
-    Retrain the classifier, optionally adding extra labelled examples.
-    extra_data: list of (text, category) tuples.
-    """
+   
     global _pipeline
     combined = SEED_DATA + (extra_data or [])
 

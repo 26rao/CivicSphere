@@ -3,10 +3,7 @@ from django.db import models
 
 
 class Complaint(models.Model):
-    """
-    Central model for the CivicSphere complaint pipeline.
-    Every field produced by the processing chain is stored here.
-    """
+  
 
     class Status(models.TextChoices):
         OPEN = "OPEN", "Open"
@@ -49,6 +46,14 @@ class Complaint(models.Model):
         related_name="duplicates",
     )
     image_label = models.CharField(max_length=100, blank=True, default="")
+    ai_confidence = models.FloatField(
+        default=0.0,
+        help_text="Classifier confidence for predicted category (0–1).",
+    )
+    duplicate_probability = models.FloatField(
+        default=0.0,
+        help_text="Semantic similarity score vs existing complaints (0–1).",
+    )
 
     # --- Status ---
     status = models.CharField(

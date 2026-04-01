@@ -20,6 +20,9 @@ class ComplaintAPITestCase(APITestCase):
         self.submit_url = reverse("submit-complaint")
         self.detail_url = reverse("detail-complaint", kwargs={"complaint_id": str(self.complaint.id)})
         self.status_update_url = reverse("update-status", kwargs={"complaint_id": str(self.complaint.id)})
+        self.duplicate_url = reverse("validate-duplicate")
+        self.chatbot_url = reverse("chatbot")
+        self.stats_url = reverse("complaint-stats")
 
     def test_list_complaints(self):
         # Test GET /api/complaints/
@@ -43,6 +46,10 @@ class ComplaintAPITestCase(APITestCase):
         self.assertEqual(response.data["status"], "OPEN")
         # Ensure it's not a duplicate by default (due to stubs)
         self.assertFalse(response.data["is_duplicate"])
+        self.assertIn("ai_confidence", response.data)
+        self.assertIn("duplicate_probability", response.data)
+        self.assertGreaterEqual(response.data["ai_confidence"], 0.0)
+        self.assertLessEqual(response.data["ai_confidence"], 1.0)
         
     def test_submit_complaint_invalid(self):
         # Test POST /api/complaint/ with invalid data
@@ -85,3 +92,25 @@ class ComplaintAPITestCase(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data["results"]), 1)
         self.assertEqual(response.data["results"][0]["category"], "Garbage")
+
+    def test_duplicate_validation_endpoint(self):
+        response = self.client.post(
+            self.duplicate_url,
+            {"text": "Sample test complaint. This is a test description for a complaint."},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("is_duplicate", response.data)
+        self.assertIn("score", response.data)
+        self.assertIn("duplicate_probability", response.data)
+
+    def test_chatbot_endpoint(self):
+        response = self.client.post(self.chatbot_url, {"query": "How to file complaint?"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("response", response.data)
+
+    def test_complaint_stats_endpoint(self):
+        response = self.client.get(self.stats_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for key in ("total", "resolved", "in_progress", "duplicates", "resolution_rate_percent"):
+            self.assertIn(key, response.data)
