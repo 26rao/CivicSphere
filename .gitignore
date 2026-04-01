@@ -1,0 +1,25 @@
+# Django
+*.log
+*.pot
+*.pyc
+__pycache__/
+db.sqlite3
+media/
+staticfiles/
+.env
+
+# Virtual Environment
+venv/
+env/
+ENV/
+
+# IDE files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# ML models (Optional: keep if you don't commit them, but since we cache them locally, it's fine to ignore the .pkl and keep the directory with a .gitkeep)
+# ml/models/classifier.pkl
